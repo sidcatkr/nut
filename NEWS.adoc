@@ -558,6 +558,12 @@ https://github.com/networkupstools/nut/milestone/13
     * riello_usb, riello_ser: report NAK on RE as failure [issue #3546]
 
  - `usbhid-ups` driver updates:
+    * Added `rb_alarm_delay_sec=N` setting to raise the "Replace battery!"
+      `ALARM` only after the condition persisted for `N` seconds while on
+      line, so that spurious reports from some APC BXnnnnMI devices combined
+      with a short loss of communications do not make `upsmon` (with the
+      default `ALARMCRITICAL 1`) shut down systems on a healthy on-line UPS.
+      The `RB` status flag is not delayed by this setting. [issue #3623]
     * When reconnecting, report success more visibly (not only in debug), and
       do not reset driver state to "quiet" when it will loop trying. [PR #3423]
     * `apc-hid` subdriver: mapped `shutdown.return` to

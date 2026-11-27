@@ -238,6 +238,20 @@ if they persist longer than this setting (and the device power state is `OL`).
 *lbrb_log_delay_without_calibrating*::
 Set to apply `lbrb_log_delay_sec` even if device is not calibrating.
 
+*rb_alarm_delay_sec*='num'::
+Set to delay raising the "Replace battery!" `ALARM` until the device has
+reported the "replace battery" condition continuously for this many seconds
+(default 0: raise it at once, as before). The `RB` status flag itself is not
+delayed by this setting (see `lbrb_log_delay_sec` for that).
++
+Some APC BXnnnnMI device models report a "replace battery" condition which
+does not seem related to the actual battery health (issue #3623). With the
+default `ALARMCRITICAL 1` in linkman:upsmon.conf[5], an `ALARM` combined with
+even a short loss of communications (e.g. a USB reconnect) makes `upsmon`
+consider an on-line UPS critical. A real battery problem keeps the condition
+set, so the `ALARM` still appears after the delay. The delay is not applied
+while the device is not on line, and a cleared condition restarts the wait.
+
 *disable_fix_report_desc*::
 Set to disable fix-ups for broken USB encoding, etc. which we apply by default
 on certain models (vendors/products) which were reported as not following the
