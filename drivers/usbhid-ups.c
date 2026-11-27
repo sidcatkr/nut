@@ -255,6 +255,52 @@ static int lbrb_log_delay_without_calibrating = 0;
 static time_t last_lb_start = 0;
 static time_t last_rb_start = 0;
 
+/* lunive local patch: delay the "Replace battery!" ALARM (not the RB flag)
+ * until REPLACEBATT has been reported continuously for rb_alarm_delay_sec.
+ * Rationale: BX*MI firmware may raise spurious REPLACEBATT (NUT issue #3623);
+ * with upsmon ALARMCRITICAL=1 an ALARM plus a short USB reconnect makes upsmon
+ * treat an on-line UPS as dead. A real battery fault keeps REPLACEBATT set,
+ * so the ALARM (and its protection) still appears after the delay.
+ * 0 (default) = upstream behaviour. */
+static int rb_alarm_delay_sec = 0;
+static time_t rb_alarm_since = 0;
+
+/* RB_ALARM_DELAY_BEGIN (self-contained, unit-tested by tests/rb_alarm_delay)
+ * Decide whether the "Replace battery!" ALARM should be raised now.
+ *  rb      - device currently reports REPLACEBATT
+ *  online  - device currently reports ONLINE (not on battery)
+ * Returns 1 to raise the ALARM, 0 to hold it back. Updates rb_alarm_since.
+ * Rules: no delay configured -> raise at once (upstream behaviour);
+ * not online -> raise at once (assume real trouble, like lbrb_log_delay_sec);
+ * RB cleared -> forget the start time, so a flapping RB restarts the wait. */
+static int rb_alarm_delay_check(int rb, int online, time_t now)
+{
+	if (!rb) {
+		if (rb_alarm_since && rb_alarm_delay_sec > 0) {
+			upslogx(LOG_WARNING, "REPLACEBATT cleared after %.0f sec%s",
+				difftime(now, rb_alarm_since),
+				difftime(now, rb_alarm_since) < rb_alarm_delay_sec ? "; ALARM was held back" : "");
+		}
+		rb_alarm_since = 0;
+		return 0;
+	}
+	if (rb_alarm_delay_sec < 1 || !online) {
+		rb_alarm_since = rb_alarm_since ? rb_alarm_since : now;
+		return 1;
+	}
+	if (!rb_alarm_since) {
+		rb_alarm_since = now;
+		upslogx(LOG_WARNING, "REPLACEBATT reported; holding back 'Replace battery!' ALARM for %d sec (rb_alarm_delay_sec)",
+			rb_alarm_delay_sec);
+	}
+	if (difftime(now, rb_alarm_since) >= rb_alarm_delay_sec)
+		return 1;
+	upsdebugx(1, "%s: REPLACEBATT for %.0f of %d sec, holding back 'Replace battery!' ALARM",
+		__func__, difftime(now, rb_alarm_since), rb_alarm_delay_sec);
+	return 0;
+}
+/* RB_ALARM_DELAY_END */
+
 /* support functions */
 static hid_info_t *find_nut_info(const char *varname);
 static hid_info_t *find_hid_info(const HIDData_t *hiddata);
@@ -1346,6 +1392,9 @@ void upsdrv_makevartable(void)
 	addvar(VAR_FLAG, "lbrb_log_delay_without_calibrating",
 		"Set to apply lbrb_log_delay_sec even if device is not calibrating");
 
+	addvar(VAR_VALUE, "rb_alarm_delay_sec",
+		"(lunive local patch) Raise the 'Replace battery!' ALARM only after REPLACEBATT persisted this many seconds (0 = immediately)");
+
 	addvar(VAR_FLAG, "disable_fix_report_desc",
 		"Set to disable fix-ups for broken USB encoding, etc. which we apply by default on certain vendors/products");
 
@@ -1909,6 +1958,18 @@ void upsdrv_initups(void)
 				val, onlinedischarge_log_throttle_hovercharge);
 		} else {
 			onlinedischarge_log_throttle_hovercharge = ipv;
+		}
+	}
+
+	val = getval("rb_alarm_delay_sec");
+	if (val) {
+		int ipv = atoi(val);
+		if ((ipv == 0 && strcmp("0", val)) || (ipv < 0)) {
+			upslogx(LOG_WARNING, "Warning: invalid value for rb_alarm_delay_sec: %s, using 0", val);
+			rb_alarm_delay_sec = 0;
+		} else {
+			rb_alarm_delay_sec = ipv;
+			upslogx(LOG_INFO, "rb_alarm_delay_sec=%d (lunive local patch)", rb_alarm_delay_sec);
 		}
 	}
 
@@ -2627,7 +2688,11 @@ static int reconnect_ups(void)
    alarms. */
 static void ups_alarm_set(void)
 {
-	if (ups_status & STATUS(REPLACEBATT)) {
+	if (rb_alarm_delay_check(
+		(ups_status & STATUS(REPLACEBATT)) ? 1 : 0,
+		(ups_status & STATUS(ONLINE)) ? 1 : 0,
+		time(NULL)))
+	{
 		alarm_set("Replace battery!");
 	}
 	if (ups_status & STATUS(SHUTDOWNIMM)) {
